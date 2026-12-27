@@ -1,0 +1,16 @@
+{
+  "name": "mvt-message-parsing",
+  "owner": {
+    "name": "Mehmet Aslan Küçük",
+    "url": "https://github.com/aslanmehmet306"
+  },
+  "description": "Independent, field-observed knowledge for parsing IATA Type B aviation messages: the MVT (Aircraft Movement Message).",
+  "plugins": [
+    {
+      "name": "mvt-message-parsing",
+      "source": "./plugins/mvt-message-parsing",
+      "description": "Field-observed knowledge for parsing IATA Type B MVT (Aircraft Movement Message) traffic.",
+      "version": "1.0.0"
+    }
+  ]
+}

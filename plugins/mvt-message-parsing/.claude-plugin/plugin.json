@@ -1,0 +1,14 @@
+{
+  "name": "mvt-message-parsing",
+  "displayName": "MVT Message Parsing",
+  "version": "1.0.0",
+  "description": "Field-observed knowledge for parsing IATA Type B MVT (Aircraft Movement Message) traffic: departure, arrival, delay and estimate variants, time groups with and without a day, delay codes, corrections and erasures, and matching each message to the right flight. Independent notes, not affiliated with IATA.",
+  "author": {
+    "name": "Mehmet Aslan Küçük",
+    "url": "https://github.com/aslanmehmet306"
+  },
+  "homepage": "https://github.com/aslanmehmet306/mvt",
+  "repository": "https://github.com/aslanmehmet306/mvt",
+  "license": "CC-BY-4.0",
+  "keywords": ["aviation", "airline", "airport", "aodb", "a-cdm", "iata", "type-b", "mvt", "movement-message", "message-parsing"]
+}
