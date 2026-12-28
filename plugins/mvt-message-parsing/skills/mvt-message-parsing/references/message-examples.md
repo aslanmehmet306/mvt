@@ -1,13 +1,14 @@
 # MVT Worked Examples
 
-Seven messages covering the variants a production parser has to survive, plus the matching
-decision each one needs. Each is followed by a field-by-field reading and the checks that apply.
+Worked scenarios covering the variants a production parser has to survive, plus the matching
+decision each one needs. Some scenarios contain more than one message. Each is followed by a
+field-by-field reading and the checks that apply.
 
-> **All identifiers in these examples are synthetic**, and the messages were constructed for this
-> document rather than taken from any published source. Airline designators, flight numbers,
-> registrations and times are chosen to illustrate formatting variants and to be internally
-> consistent. They do not correspond to any real flight, operator or aircraft. Airport codes are
-> real codes used purely as neutral placeholders.
+> **All messages in these examples were constructed for illustration**, not taken from any published
+> source or from live traffic. Airline designators, flight numbers, registrations and times are
+> chosen to show formatting variants and to be internally consistent. Any resemblance to actual
+> registrations, operators or flights is coincidental. Airport codes are real codes used purely as
+> neutral placeholders, and flight times are plausible rather than taken from any timetable.
 
 ---
 
@@ -15,7 +16,7 @@ decision each one needs. Each is followed by a field-by-field reading and the ch
 
 ```
 MVT
-ZZ412/24.XYABC.IST
+ZZ412/24.QXAAA.IST
 AD0905/0917 EA1210 FRA
 DL81/0015
 PX162
@@ -25,20 +26,20 @@ PX162
 
 | Field | Value |
 |-------|-------|
-| Flight | ZZ412, scheduled departure day 24 (UTC, at origin) |
-| Registration | XYABC |
-| Station | IST — where the departure happened |
+| Flight | ZZ412, flight date day 24 (UTC, at its first point of departure) |
+| Registration | QXAAA |
+| Station | IST — the departure airport |
 | Off-block | 09:05 UTC |
 | Airborne | 09:17 UTC |
-| Estimated arrival | 12:10 UTC at FRA |
+| Estimated touchdown | 12:10 UTC at FRA |
 | Delay | code 81, 15 minutes |
-| Passengers | 162, as reported by the sender |
+| Passengers | 162, a single figure |
 
 **Checks**
 
 - Off-block 09:05 ≤ airborne 09:17 ✓
-- If ZZ412 is scheduled at 08:50, off-block minus schedule = 15 minutes = reported delay ✓ (a
-  mismatch here would be a reporting difference, not a parse error)
+- ZZ412 is scheduled to depart at 08:50: off-block minus schedule = 15 minutes = reported delay ✓
+  (a mismatch here would be a reporting difference, not a parse error)
 - FRA must be on the flight's routing ✓
 
 **Matching.** Station IST is the origin of the leg. On a system at IST this updates the outbound
@@ -50,7 +51,7 @@ flight; on a system at FRA it updates the inbound flight's estimated arrival.
 
 ```
 MVT
-ZZ415/24.XYPQR.FRA
+ZZ415/24.QXAAB.FRA
 AA0012/0019
 ```
 
@@ -58,15 +59,14 @@ AA0012/0019
 
 | Field | Value |
 |-------|-------|
-| Flight | ZZ415, scheduled departure day 24 (IST 21:00 UTC) |
-| Station | FRA — where the arrival happened |
+| Flight | ZZ415, flight date day 24; scheduled IST 21:00 UTC → FRA 23:55 UTC |
+| Station | FRA — the arrival airport |
 | Touchdown | 00:12 UTC |
 | On-block | 00:19 UTC |
 
 **The trap.** The times have no day. Attaching the flight-line day gives touchdown at 00:12 on the
-24th — before the flight took off. The day must be resolved against the schedule: this leg was
-scheduled to leave IST at 21:00 and arrive around 23:55 on the 24th, so the candidate nearest to it is 00:12 on the
-**25th**.
+24th — before the flight took off. Resolved against the scheduled arrival (23:55 on the 24th), the
+nearest candidate is 00:12 on the **25th**.
 
 **Checks**
 
@@ -74,41 +74,52 @@ scheduled to leave IST at 21:00 and arrive around 23:55 on the 24th, so the cand
   25th ✓
 - Touchdown ≤ on-block ✓
 
-**Matching.** Key on day 24, not 25. The flight-line day is the origin departure day, even in an
-arrival message.
+**Matching.** Key on flight date 24, not 25. The flight-line day does not change in the arrival
+message.
 
 ---
 
-## Example 3 — Delay before off-block, with next information
+## Example 3 — Delay before off-block: next information, then a new estimate
+
+First message, when no new departure time can be given yet:
 
 ```
 MVT
-ZZ7031/24.XYDEF.AYT
+ZZ7031/24.QXAAC.AYT
+NI241045
+DL93
+SI AWAITING INBOUND AIRCRAFT
+```
+
+Later, once the new time is known:
+
+```
+MVT
+ZZ7031/24.QXAAC.AYT
 ED241130
 DL93
-NI241045
-SI AWAITING INBOUND AIRCRAFT
 ```
 
 **Reading**
 
-| Field | Value |
-|-------|-------|
-| Flight | ZZ7031, day 24 |
-| Station | AYT |
-| New estimated departure | 11:30 UTC on the 24th |
-| Delay | code 93, no duration yet |
-| Next information | 10:45 UTC on the 24th |
-| SI | free text, kept verbatim |
+| Message | Field | Value |
+|---------|-------|-------|
+| First | Next information | 10:45 UTC on the 24th |
+| First | Delay | code 93, no duration yet |
+| First | SI | free text, kept verbatim |
+| Second | Estimated departure | 11:30 UTC on the 24th |
+| Second | Delay | code 93, still no duration |
 
 **Checks**
 
-- A delay code without a duration is legitimate on an estimate ✓
-- No actual times are present. If an `AD` for this leg is already stored, this message must not
+- A delay code without a duration is legitimate on `NI` and `ED` messages. The code-count against
+  duration-count check applies only when durations are present ✓
+- No actual times are present. If an `AD` for this leg is already stored, neither message may
   overwrite it.
+- Both groups carry the day, as `NI` and `ED` normally do.
 
-**Expect repeats.** If the inbound aircraft slips further, another `ED` follows and supersedes this
-one.
+**Expect repeats.** If the inbound aircraft slips further, more `NI` or `ED` messages follow. The
+latest issued one is current — order them by when they were sent, not by the time they give.
 
 ---
 
@@ -116,7 +127,7 @@ one.
 
 ```
 MVT
-ZZX88/03.XYGHK.ESB
+ZZX88/03.QXAAD.ESB
 AD030742/0755 EA0920 ADB
 DL87/41/0020/0012
 PX171
@@ -126,11 +137,11 @@ PX171
 
 | Field | Value |
 |-------|-------|
-| Flight | `ZZX` + `88` — three-letter designator matched first |
-| Day | 03 |
+| Flight | `ZZX` + `88` — a three-letter designator |
+| Flight date | day 03 |
 | Off-block | 07:42 UTC on the 3rd (6-digit group) |
 | Airborne | 07:55 UTC (4-digit group, same day by proximity) |
-| Estimated arrival | 09:20 UTC at ADB |
+| Estimated touchdown | 09:20 UTC at ADB |
 | Delays | code 87 for 20 minutes, code 41 for 12 minutes |
 
 **Checks**
@@ -139,16 +150,18 @@ PX171
 - Total delay 32 minutes. Compare with off-block minus schedule; a difference is a reporting
   matter, not a parsing one.
 
-**The trap.** Matching the two-character designator first would read `ZZ` + `X88`, which is not a
-flight number. Match three alphabetic characters first.
+**The trap.** A pattern that tries two characters first reads `ZZ` + `X88`, which is not a flight
+number. Try the three-letter form first, then the two-character form, and require the whole line to
+match.
 
 ---
 
 ## Example 5 — Correction with an erased time
 
 ```
-COR MVT
-ZZ415/24.XYPQR.FRA
+COR
+MVT
+ZZ415/24.QXAAB.FRA
 AA999999/250021
 ```
 
@@ -157,7 +170,7 @@ AA999999/250021
 | Field | Value |
 |-------|-------|
 | Correction | yes — replaces the arrival message in Example 2 |
-| Touchdown | all nines: **erase** the stored touchdown |
+| Touchdown | all nines in a correction: **erase** the stored touchdown |
 | On-block | 00:21 UTC on the 25th — replaces 00:19 |
 
 **Checks**
@@ -166,7 +179,7 @@ AA999999/250021
 - A parser that range-checks `99:99` and drops the group leaves the old touchdown in place — the
   opposite of what the sender asked for.
 
-**Variation.** Some senders put `COR` on its own line above `MVT`. Accept both.
+**Variation.** Some senders put `COR` on the same line as `MVT` (`COR MVT`). Accept both.
 
 ---
 
@@ -174,7 +187,7 @@ AA999999/250021
 
 ```
 MVT
-ZZ218/24.XYJKL.SAW
+ZZ218/24.QXAAE.SAW
 AD1410 RR1428
 SI TECHNICAL
 ```
@@ -183,33 +196,37 @@ followed later by
 
 ```
 MVT
-ZZ218/24.XYJKL.SAW
-AD1536/1549 EA1805 LHR
+ZZ218/24.QXAAE.SAW
+AD1536/1549 EA1930 LHR
 DL41/0126
 ```
+
+Schedule: ZZ218 departs SAW at 14:10 UTC.
 
 **Reading**
 
 | Message | Meaning |
 |---------|---------|
 | First | Left the stand at 14:10, returned to the ramp at 14:28 |
-| Second | Left again at 15:36, airborne 15:49, estimated arrival 18:05 at LHR |
+| Second | Left again at 15:36, airborne 15:49, estimated touchdown 19:30 at LHR |
 
 **Checks**
 
-- The second `AD` must **replace** the first off-block, not be rejected as a duplicate and not create
-  a second flight.
+- The second `AD` is the active departure and **replaces** the first off-block. It must not be
+  rejected as a duplicate and must not create a second flight.
 - Keep the first off-block and the return time in history if you report irregularities.
-- Delay 0126 is one hour 26 minutes.
+- Delay 0126 is one hour 26 minutes = 15:36 − 14:10 against the 14:10 schedule ✓
+- A second departure is not guaranteed: had the flight been cancelled after the return, no further
+  `AD` would come.
 
 ---
 
-## Example 7 — Long delay past the next day's operation
+## Example 7 — Long delay, closer to the next day's departure than to its own
 
 ```
 MVT
-ZZ905/24.XYMNO.ADB
-AD250835/0848 EA251040 AMS
+ZZ905/24.QXAAF.ADB
+AD250835/0848 EA251220 AMS
 DL41/1500
 ```
 
@@ -219,19 +236,67 @@ Schedule: ZZ905 operates daily ADB→AMS at 17:35 UTC.
 
 | Field | Value |
 |-------|-------|
-| Flight | ZZ905, day 24 |
+| Flight | ZZ905, flight date day 24 |
 | Off-block | 08:35 UTC on the 25th |
+| Estimated touchdown | 12:20 UTC on the 25th at AMS |
 | Delay | code 41, 15 hours |
 
-**The trap.** The off-block time is nine hours from the 25th's 17:35 departure and fifteen hours
-from the 24th's. Matching by nearest scheduled time picks the **25th** — wrong. The flight-line day
-says 24, and it must take priority over time proximity whenever present.
+**The trap.** The off-block time is fifteen hours after the 24th's 17:35 departure and nine hours
+before the 25th's. Matching by nearest scheduled time picks the **25th** — wrong. The flight-line
+day says 24, and it must take priority over time proximity whenever present.
 
 **Checks**
 
 - Off-block minus the matched schedule (24th, 17:35) = 15 hours = reported delay ✓ — which confirms
   the match.
-- If the 25th's operation later reports its own off-block, both flights end up with correct times.
+- The 25th's operation is still to come; when it reports its own off-block, both flights end up
+  with correct times.
+
+---
+
+## Example 8 — Multi-leg flight: passengers per destination, flight date on a later leg
+
+Routing: ZZ631 IST → ESB → DXB. Scheduled IST 22:30 UTC on the 24th, ESB 01:40 UTC on the 25th.
+
+```
+MVT
+ZZ631/24.QXAAG.IST
+AD2238/2251 EA2345 ESB
+PX42/103
+```
+
+later, from the intermediate stop:
+
+```
+MVT
+ZZ631/24.QXAAG.ESB
+AD250148/0201 EA0545 DXB
+PX96
+```
+
+**Reading**
+
+| Message | Field | Value |
+|---------|-------|-------|
+| First | Leg | IST → ESB, the first leg |
+| First | Off-block / airborne | 22:38 / 22:51 UTC on the 24th |
+| First | Passengers | 42 for ESB, 103 for DXB — one figure per destination, in route order |
+| Second | Leg | ESB → DXB, identified by station ESB |
+| Second | Flight date | still day 24, although this leg departs on the 25th |
+| Second | Off-block / airborne | 01:48 / 02:01 UTC on the 25th |
+| Second | Passengers | 96 for DXB |
+
+**The traps.**
+
+- Keeping only the first `PX` figure records 42 passengers on a flight carrying 145.
+- Keying the second leg on its own departure day (25) finds nothing, or finds the next day's
+  operation. The flight date stays 24 on every leg; the station picks the leg. If the sender adds a
+  flight leg date group, it would give 25 for this leg.
+
+**Checks**
+
+- Two `PX` figures, two destinations after IST on the routing ✓
+- Second-leg off-block within a bounded window of the leg's own schedule (01:40 on the 25th) ✓
 
 ---
 
@@ -239,10 +304,12 @@ says 24, and it must take priority over time proximity whenever present.
 
 | Trap | Shows up in | Consequence if missed |
 |------|-------------|----------------------|
-| Flight-line day is origin departure day | 2, 7 | arrival or delayed departure attached to the wrong flight |
-| 4-digit time crosses midnight | 2 | event placed a day early; touchdown before takeoff |
+| Flight-line day is the flight date at its first origin | 2, 7, 8 | event attached to the wrong flight or leg |
+| 4-digit time crosses midnight | 2 | event placed a day early; touchdown before take-off |
 | Nearest-schedule matching on long delays | 7 | next day's flight gets this flight's times |
 | Three-letter designator | 4 | flight number unparseable |
-| All-nines erasure | 5 | stale time left in place |
+| All-nines erasure in a correction | 5 | stale time left in place |
 | Return to ramp | 6 | second departure rejected or duplicated |
-| Estimate after actual | 3 | actual off-block overwritten by an estimate |
+| `NI` and `ED` read as one message type | 3 | estimate lost or next-information time stored as a departure estimate |
+| Estimate ordered by its value instead of issue time | 3 | stale estimate kept |
+| `PX` with several figures | 8 | passengers lost |

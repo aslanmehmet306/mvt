@@ -10,7 +10,7 @@ description: >
   touchdown and on-block times from raw Type B text, debugging "flight not found" or wrong-flight
   matches, designing an MVT ingestion pipeline for an AODB or A-CDM system, or validating parser
   output. Trigger on: MVT, MVA, movement message, off-block, airborne, touchdown, on-block,
-  AD/AA/ED/EA, delay code, return to ramp, Type B movement message. Also trigger when a user
+  AD/AA/ED/EA/NI, delay code, return to ramp, Type B movement message. Also trigger when a user
   pastes raw text beginning with "MVT" or "MVA".
 
   Scope note: this skill is implementation-agnostic and describes observed message behaviour,
@@ -20,9 +20,10 @@ description: >
 # MVT — Aircraft Movement Message Parsing
 
 The MVT tells the stations on a route when an aircraft actually moved: when it left the stand,
-when it took off, when it landed, when it reached the stand, and why it was late. It is the most
-frequently exchanged operational Type B message — at least two per flight leg — and the one an
-airport operational database leans on hardest for actual times.
+when it took off, when it landed, when it reached the stand, and why it was late. It is one of the
+most frequently exchanged operational Type B messages — typically a departure message and an
+arrival message for every leg — and the one an airport operational database leans on hardest for
+actual times.
 
 ## What this is, and what it is not
 
@@ -34,6 +35,9 @@ Airport Handling Manual (AHM 780), and delay codes are defined separately in the
 those for formal element definitions, mandatory/conditional status and format notation. Nothing
 here replaces them. This skill is useful where a specification cannot help: describing what
 carriers actually send, and what it takes to attach each message to the right flight.
+
+Where these notes describe what "carriers" or "senders" do, read it as observed in some traffic,
+not as a rule every sender follows.
 
 *Independent implementation notes. Not affiliated with or endorsed by IATA.*
 
@@ -65,7 +69,7 @@ After the Type B envelope is stripped, the body looks like this:
 
 ```
 MVT                                  ← message identifier
-ZZ412/24.XYABC.IST                   ← flight line
+ZZ412/24.QXAAA.IST                   ← flight line
 AD0905/0917 EA1210 FRA               ← movement line
 DL81/0015                            ← delay
 PX162                                ← passengers
@@ -77,10 +81,10 @@ only when the sender includes them.
 
 Three structural facts drive parser design:
 
-1. **The station in the flight line is where the event happened, not where you are.** A departure
-   message names the departure airport; an arrival message names the arrival airport. Your own
-   airport appears in that position only for movements at your airport. Every decision about
-   which flight record to update depends on reading this correctly.
+1. **The station in the flight line is the airport the message is about.** For a departure, a
+   delay or a return it is the departure airport; for an arrival or a stand-alone arrival estimate
+   it is the arrival airport. Your own airport appears there only for movements at your airport.
+   Every decision about which flight record to update depends on reading this correctly.
 2. **Line breaks are not reliable boundaries.** Transmission systems wrap at fixed widths, and some
    senders put the delay group on the movement line or the movement group on the flight line.
    Tokenise on recognised element prefixes, not on line positions.
@@ -90,31 +94,41 @@ Three structural facts drive parser design:
 ## The flight line
 
 ```
-ZZ412/24.XYABC.IST
+ZZ412/24.QXAAA.IST
 ```
 
-**Airline and flight number** run together. The designator is two or three characters and may
-contain a digit. Match a three-letter alphabetic designator first and fall back to two characters —
-matching greedily in the other order turns `ZZ9194` into airline `ZZ9`, flight `194`.
+**Airline and flight number** run together. The designator is two characters (letters, or a letter
+and a digit) or three letters. Use separate patterns for the two forms — three letters, or two
+alphanumeric characters — and require the whole flight line to match. A single pattern that accepts
+any three alphanumeric characters turns `ZZ9194` into airline `ZZ9`, flight `194`.
 
 **An operational suffix letter** may follow the flight number (`ZZ412A`). It is part of the flight's
 identity: carriers use it to separate an extra or re-timed operation from the regular one on the
 same day. Do not strip it before matching.
 
-**The day after the slash** is the day of month of the flight's scheduled departure from its origin,
-in UTC. Two consequences catch implementations:
+**The day after the slash** is the day of month of the flight's scheduled departure, in UTC, from the
+flight's **initial point of departure** — the first airport that flight number leaves from, not
+necessarily the airport of the leg being reported. Consequences that catch implementations:
 
-- It is the **origin** departure day even in an arrival message sent from the destination, so a
-  flight landing after midnight UTC still carries the previous day.
+- It stays the same in the arrival message, so a flight landing after midnight UTC still carries
+  the previous day.
+- On a multi-leg flight it stays the same on every leg. A flight that leaves A late on the 24th and
+  leaves B at 02:00 on the 25th still carries `/24` in the messages for the B→C leg.
 - It is a **UTC** day. An airport that keys flights by local date will mismatch every evening or
   early-morning departure where local and UTC dates differ.
 
-It carries no month and no year. Resolve them from context — see *Matching a message to a flight*.
+Some messages also carry a **flight leg date** group (`FLD` followed by a day) giving the scheduled
+departure day of the leg itself. When it is present, it is the better key for the leg; keep the
+flight date as well. Keep "flight date" and "leg date" as two separate fields in your data model —
+they differ exactly in the cases that cause wrong matches.
 
-**Registration** arrives with the hyphen removed (`XYABC` for `XY-ABC`). It identifies the airframe
+Neither day carries a month or year. Resolve them from context — see *Matching a message to a
+flight*.
+
+**Registration** arrives with the hyphen removed (`QXAAA` for `QX-AAA`). It identifies the airframe
 that flew, which is not always the one planned. Store it as an observation; do not use it as a key.
 
-**Station** is a three-letter airport code: where the reported event took place.
+**Station** is a three-letter airport code: the airport the message is about (see above).
 
 ## Movement lines
 
@@ -123,50 +137,67 @@ by the groups present, not by a header — there is none.
 
 | Group | Reports | Typical companions |
 |-------|---------|-------------------|
-| `AD` | Actual departure: off-block, optionally `/` airborne | `EA` estimated arrival + destination, `DL`, `PX` |
-| `AA` | Actual arrival: touchdown, optionally `/` on-block | — |
-| `ED` | New estimated departure (a delay before off-block) | `DL`, `NI` |
-| `NI` | Time at which next information will be given | usually with `ED` |
-| `EA` alone | Revised estimated arrival, sent after departure | destination code |
-| `EO` | Revised estimate when the aircraft has left the stand but its takeoff is delayed | `AD` |
+| `AD` | Actual departure: off-block, optionally `/` airborne | `EA` + destination, `EO`, `DL`, `PX` |
+| `AA` | Actual arrival: touchdown and/or on-block | — |
+| `ED` | Estimated departure (off-block), when a new time is known | `DL` |
+| `NI` | Time at which next information will be given, when no departure estimate can be given yet | `DL`, `SI` |
+| `EO` | Estimated take-off (airborne) time, after off-block, when take-off is delayed | `AD` |
+| `EA` | Estimated touchdown | destination code after a departure; may stand alone |
+| `EB` | Estimated on-block | — |
 | `RR` | Return to ramp: aircraft left the stand and came back | `AD` |
-| `FR` | Return from airborne: aircraft took off and landed back | `AD` |
+| `FR` | Return from airborne: aircraft took off and is landing back at the origin | its own times or estimate |
 
 Notes from live traffic:
 
-- **Either half of a pair can be missing.** `AD0905` carries off-block only, and `AA1158` without
-  on-block is common — on-block often follows in a second message. Store the two times
-  independently; never infer one from the other.
-- **`EA` belongs to the destination named after it.** `EA1210 FRA` is an estimate for Frankfurt. On a
-  multi-leg flight it is the next stop, not necessarily the final one.
-- **A delay message can be the only message for a long time.** `ED` may be repeated several times
-  as the estimate slips, each superseding the last. Keep the history if you report on punctuality;
-  the operational record only needs the latest.
-- **Return to ramp and return from airborne invalidate the departure.** The flight is back at the
-  origin. A second `AD` will follow when it leaves again, and it must overwrite the first — not be
-  rejected as a duplicate, and not create a second flight.
+- **Departure pairs.** In `AD` the off-block time is the core and the airborne time is optional:
+  `AD0905` and `AD0905/0917` are both common.
+- **Arrival pairs.** `AA` appears in three forms: touchdown only (`AA1158`), on-block only
+  (`AA/1205`), and both (`AA1158/1205`). On-block often follows in a second message. Store the two
+  times independently; never infer one from the other, and never read the single time in `AA/1205`
+  as a touchdown.
+- **`NI` and `ED` are alternatives, not a pair.** `NI` says "no new departure time yet; next
+  information at this time". `ED` gives the new estimated departure once it is known. A delayed
+  flight typically gets an `NI` message, then an `ED` message — sometimes several of each as the
+  situation develops. Some senders put both in one message; accept it, but do not expect it.
+- **`EA` has two shapes.** After a departure it is followed by the destination it refers to
+  (`EA1210 FRA`); on a multi-leg flight that is the next stop, not necessarily the final one. A
+  stand-alone revised arrival estimate may carry `EA` alone, with the arrival airport as the
+  station in the flight line. Accept both; do not reject an `EA` because no airport follows it.
+- **`EO` is an airborne estimate, not an off-block estimate.** It appears when the aircraft has
+  left the stand but take-off is delayed (`AD0905 EO0940 EA1230 FRA`). Store it against take-off.
+- **Returns change the flight's state, not its identity.** After `RR` or `FR` the aircraft is back
+  at the origin. Keep the return in the flight's history. If a new `AD` follows, it is the active
+  departure and replaces the first off-block — it must not be rejected as a duplicate and must not
+  create a second flight. A new departure does not always follow: the flight may be cancelled or
+  continue with another aircraft. `FR` may carry its own touchdown and on-block back at the origin
+  (`FR1015/1022`) or an estimate while the return is still under way.
 
 ## Times
 
-All times in an MVT are **UTC**. Each time group comes in two lengths:
+All times in an MVT are **UTC**. Time groups come in two lengths:
 
 | Length | Form | Example |
 |--------|------|---------|
 | 4 digits | hour, minute | `0905` |
 | 6 digits | day, hour, minute | `240905` |
 
-Senders mix the forms freely — sometimes within one message (`AD240905/0917`). A 4-digit time takes
-its day from context. Get this right before anything else:
+Which length a group uses depends on the group and the sender. Actuals (`AD`, `AA`) are commonly
+4 digits, sometimes 6, sometimes mixed in one message (`AD240905/0917`). Estimates and next
+information (`ED`, `NI`) normally carry the day. A 4-digit `ED` or `NI` is a sender variation:
+accept it, resolve its day, and flag it.
+
+A 4-digit time takes its day from context. Get this right before anything else:
 
 - **A 4-digit time is not necessarily on the flight-line day.** A flight scheduled at 23:40 on the
   24th that pushes back at 00:10 reports `AD0010`, which is on the 25th. Resolve the day by choosing
   the candidate (day before, same day, day after) nearest to the scheduled or estimated time of that
-  event. Do not attach the flight-line day blindly.
+  event, using the leg's own schedule. Do not attach the flight-line day blindly.
 - **A 6-digit time can cross a month boundary.** Day `01` on a flight whose line says `/31` is the
   first of the next month, not the first of the current one. Resolve month and year from the
   candidate nearest to the schedule.
-- **Arrival times belong to a later date than the flight line as a rule**, not an exception, on any
-  long or overnight sector.
+- **Arrival times often fall on a later date than the flight line** — on overnight sectors, on later
+  legs of a multi-leg flight, and after long delays. Resolve each one from the time, the routing and
+  the schedule rather than assuming either way.
 
 If you cannot resolve a time to a date with confidence, keep the raw group and flag it. A plausible
 wrong date is worse than a missing one: it moves a real event onto the wrong day's flight.
@@ -177,7 +208,6 @@ wrong date is worse than a missing one: it moves a real event onto the wrong day
 DL81/0015                     one reason, 15 minutes
 DL81/93/0010/0005             two reasons, 10 and 5 minutes
 DL93                          reason without a duration
-DLA81A/0015                   detailed allocation with a sub-code
 ```
 
 - Durations are **hours and minutes** (`0015` is fifteen minutes, `0105` is sixty-five).
@@ -185,33 +215,52 @@ DLA81A/0015                   detailed allocation with a sub-code
 - Codes are two-digit numbers in standard use; some carriers send two-letter alphabetic codes.
   Store the code as text. The code list and its sub-codes are defined in the AHM; load it as data
   rather than hard-coding meanings.
-- A code without a duration is legitimate, typically on an `ED` message before the delay is known.
-- The sum of the durations **often does not equal** actual off-block minus scheduled departure.
-  Some carriers report only the controllable part, round, or send the codes before the final time.
+- A code without a duration is legitimate, typically on an `NI` or `ED` message before the delay is
+  known.
+- **`DLA` is not a delay with a duration.** Some carriers add a `DLA` line that refines the reasons
+  already given in `DL` (or in an estimated-delay group) with sub-codes, position by position in
+  the same order. Durations stay in `DL`. Parse `DLA` as an annotation of the `DL` reasons, keep
+  empty positions, and never add `DLA` values to the delay total.
+- The sum of the durations **may not equal** actual off-block minus scheduled departure. Some
+  carriers report only part of the delay, round, or send the codes before the final time is known.
   Treat a mismatch as a reporting difference, not a parse failure.
 
 ## Passengers and supplementary information
 
-`PX` followed by a number is the passenger figure the sender chose to report. Whether infants are
-included, and whether transit passengers are, varies by carrier. Do not reconcile it against seat
-counts. If the LDM for the same flight is available, the LDM is the authoritative load figure.
+`PX` reports passengers. It can carry **one figure, or one figure per destination in route order**:
+`PX162` on a single-leg flight, `PX42/103` on a flight with two further destinations. Split on the
+slash and pair each figure with the next destinations on the routing; a parser that keeps only the
+first number silently loses passengers.
 
-`SI` starts free text: estimated time of next information in words, gate or stand remarks, reasons
-in plain language, the registration repeated. Preserve it verbatim. Some carriers put structured
-content here; parse it only with patterns you have actually seen from that carrier.
+Whether infants are included, and how transit passengers are counted, varies by carrier. Do not
+reconcile `PX` against seat counts. If the LDM for the same flight is available, the LDM is the
+authoritative load figure.
+
+`SI` starts free text: reasons in plain language, gate or stand remarks, the registration repeated.
+Preserve it verbatim. Some carriers put structured content here; parse it only with patterns you
+have actually seen from that carrier.
 
 ## Corrections
 
-A correction replaces an earlier message for the same flight and event. Carriers mark it with
-`COR`, placed either before the message identifier on the same line or on its own line above it —
-accept both.
+A correction replaces an earlier message for the same flight and event. It is marked `COR`. The
+standard placement is on its own line, above the message identifier:
 
-A time that is being withdrawn is sent as all nines (`AA999999` or `AA9999`). That means **erase
-the stored value**, not "the time is 99:99" and not "ignore this group". A parser that validates
-time ranges and silently drops the group leaves a wrong time in place.
+```
+COR
+MVT
+```
 
-A correction should replace the fields it carries and leave the others alone. It is not a full
-restatement of the flight.
+`COR MVT` on one line is also seen; accept it as a tolerated variant.
+
+A correction is meant to restate the corrected message in full, so apply it as a replacement of
+that message's content. In practice some senders transmit only the group being corrected. Unless
+you know a sender restates in full, replace the groups the correction carries and do not clear
+groups it leaves out.
+
+A time being withdrawn is sent as all nines (`AA999999` or `AA9999`). In a correction, that means
+**erase the stored value** — not "the time is 99:99", and not "ignore this group". A parser that
+validates time ranges and silently drops the group leaves a wrong time in place. Outside a
+correction, an all-nines time is unusual: flag it rather than erasing on its strength alone.
 
 ## Matching a message to a flight
 
@@ -219,33 +268,34 @@ This is where MVT ingestion actually fails. The message names a carrier, a fligh
 month and a station. The system has to find one flight record from that — and the obvious key is
 not unique.
 
-**Build the key from: carrier, flight number, suffix, scheduled UTC departure date at origin, and
-the leg.** Then resolve each part carefully.
+**Build the key from: carrier, flight number, suffix, flight date, and the leg.** Then resolve each
+part carefully.
 
-**The date.** The flight line gives only a day of month. Resolve it to a full date by picking the
-candidate (previous, current or next month) nearest to the message's receive time. Then look for
-flights with that scheduled UTC departure date. If the message carries no usable day, fall back to
-the scheduled time nearest to the reported event — within a bounded window, typically a day either
-side.
+**The flight date.** The flight line gives only a day of month, and it is the day at the flight's
+initial point of departure. Resolve it to a full date by picking the candidate (previous, current or
+next month) nearest to the message's receive time, then look for flights with that scheduled UTC
+departure date at their first origin. If an `FLD` is present, use it for the leg as well. If the
+message carries no usable day, fall back to the scheduled time nearest to the reported event — within
+a bounded window, typically a day either side.
 
-**The leg.** The same flight number can operate several legs on one date (A→B→C). The station tells
-you which: on a departure message it is the leg's origin, on an arrival message the leg's
-destination. On a single-airport system, this is also how you tell an inbound flight from an
-outbound one.
+**The leg.** The same flight number can operate several legs on one flight date (A→B→C). The station
+tells you which: on a departure, delay or return message it is the leg's origin, on an arrival
+message the leg's destination. On a single-airport system, this is also how you tell an inbound
+flight from an outbound one. Do not key the leg on the flight-line day: on the B→C leg it is still
+the day the flight left A.
 
 **Same flight number, same day, same route.** This happens: a delayed operation from yesterday and
 today's operation can both be on the ground. The day in the flight line separates them; this is
 the case where ignoring it, or using the local date, attaches today's off-block to yesterday's
 flight.
 
-**Long delays.** A flight delayed past the next day's scheduled departure is the hardest case. The
-flight-line day still says the original day. Matching by "nearest scheduled time" will pick the next
-day's operation instead. The flight-line day must take priority over time proximity whenever it is
-present.
+**Long delays.** A delayed flight can depart closer to the next day's scheduled departure than to
+its own. Matching by "nearest scheduled time" then picks the next day's operation. The flight-line
+day must take priority over time proximity whenever it is present.
 
-**Codeshares.** MVT is sent under the operating carrier's flight number. A record created from a
-marketing carrier's schedule will never match. Map marketing to operating flight numbers before
-matching, or hold records under the operating number.
+**Codeshares.** MVT is normally sent under the operating carrier's flight number. A record created
+from a marketing carrier's schedule will not match it. Map marketing to operating flight numbers
+before matching, or hold records under the operating number.
 
 **Unmatched messages.** Do not create a flight from an MVT and do not discard the message. Park it
 and retry when the schedule arrives — schedule data often lands after the first movement message
@@ -253,9 +303,13 @@ for ad-hoc and re-timed operations.
 
 ## Ordering, duplicates and sources
 
-- **Messages arrive out of order.** An arrival can be processed before its departure. A later
-  estimate can arrive before an earlier one. Order by event time and message time, not by arrival
-  at your system.
+- **Messages arrive out of order.** An arrival can be processed before its departure. Order
+  **actual** times by the event they report; they do not supersede each other by arrival order.
+- **Order estimates by when they were issued, not by the time they estimate.** A message sent at
+  09:30 estimating 11:30 supersedes one sent at 09:00 estimating 12:00 — the newer estimate is
+  earlier, and "keep the latest estimated time" would keep the stale one. Use the message's
+  origination time (or receive time, if that is all you have), then source precedence and
+  corrections. Store the estimate value separately from the time it was issued.
 - **Duplicates are routine.** The same message is retransmitted, and an MVA from the aircraft and a
   manual MVT from the station can report the same event with times a minute apart. Decide a
   precedence policy explicitly (for example: aircraft-derived times win for airborne and touchdown,
@@ -272,8 +326,9 @@ for ad-hoc and re-timed operations.
 | airborne < touchdown on the same leg | wrong date resolved for a 4-digit time |
 | off-block within a bounded window of scheduled departure | wrong flight matched |
 | station equals the matched leg's origin (departure) or destination (arrival) | inbound/outbound confusion |
-| `EA` destination is on the flight's routing | continuation or wrap misread |
-| delay code count equals duration count | misaligned codes and durations |
+| `EA` destination, when given, is on the flight's routing | continuation or wrap misread |
+| when durations are present, delay code count equals duration count | misaligned codes and durations |
+| `PX` figure count does not exceed the remaining destinations | misread or merged groups |
 | no stored time equals all nines | erasure treated as a value |
 
 Like most Type B traffic, MVT rarely fails loudly. It produces plausible times attached to the
@@ -282,23 +337,28 @@ that.
 
 ## Analysing a raw MVT — checklist
 
-1. Strip the envelope. Note whether the message is MVT, MVA, or marked as a correction.
-2. Read the flight line: designator, flight number, suffix, day, registration, station.
+1. Strip the envelope. Note whether the message is MVT or MVA, and whether it is a correction.
+2. Read the flight line: designator, flight number, suffix, flight date, registration, station.
+   Read `FLD` if present.
 3. Identify the movement groups present and decide the message kind from them.
 4. Parse each time group; record whether it had a day.
-5. Resolve every time to a full UTC date and time, using the schedule where the day is missing.
-6. Parse delay codes and durations, pairing them in order.
-7. Read `PX` and keep `SI` verbatim.
-8. Match the flight: resolve the date, pick the leg from the station, handle suffix and codeshare.
-9. Apply the update: actuals over estimates, corrections field by field, erasures as erasures.
+5. Resolve every time to a full UTC date and time, using the leg's schedule where the day is missing.
+6. Parse delay codes and durations, pairing them in order; attach any `DLA` sub-codes to them.
+7. Read `PX`, per destination if it has several figures, and keep `SI` verbatim.
+8. Match the flight: resolve the flight date, pick the leg from the station, handle suffix and
+   codeshare.
+9. Apply the update: actuals by event, estimates by issue time, corrections as replacements,
+   erasures as erasures.
 10. Run the validation checks; surface warnings rather than silently normalising.
 
 ## Implementation notes
 
 - **Store the raw message and the source.** Disputes about actual times are settled from the
   original text, and precedence between MVT and MVA needs the source recorded.
-- **Keep times in UTC end to end.** Convert to local only for display. Mixing the two is the most
-  common source of one-day errors.
+- **Keep times in UTC end to end.** Convert to local only for display. Mixing the two is a common
+  source of one-day errors.
+- **Keep flight date and leg date as separate fields.** They are equal on most flights, which is
+  why the cases where they differ go unnoticed until they break.
 - **Do not key on registration.** Aircraft swaps are routine; the registration in the message is an
   observation about the flight, not part of its identity.
 - **Keep the delay code list as data.** Codes and sub-codes are revised, and some carriers use their

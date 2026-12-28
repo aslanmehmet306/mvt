@@ -10,7 +10,7 @@
       "name": "mvt-message-parsing",
       "source": "./plugins/mvt-message-parsing",
       "description": "Field-observed knowledge for parsing IATA Type B MVT (Aircraft Movement Message) traffic.",
-      "version": "1.0.0"
+      "version": "1.1.0"
     }
   ]
 }

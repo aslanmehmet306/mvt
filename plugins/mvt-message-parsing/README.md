@@ -10,17 +10,20 @@ to the right flight, is not. This plugin gives Claude that knowledge.
 ## What Claude learns
 
 - The flight line: designators of two or three characters, operational suffixes, and a day of
-  month that is the **origin departure day in UTC**, even in an arrival message
-- The movement variants: actual departure and arrival pairs, delay estimates, next information,
-  revised arrival estimates, return to ramp and return from airborne
+  month that is the **flight date at its first point of departure, in UTC** — unchanged in the
+  arrival message and on later legs — plus the separate flight leg date
+- The movement variants: actual departure and arrival pairs, next information versus estimated
+  departure, estimated take-off, touchdown and on-block, return to ramp and return from airborne
 - Time groups with and without a day, midnight and month-end rollover, and why a 4-digit time
   must be dated against the schedule rather than the flight line
-- Delay codes and durations, single and paired, and why their sum often differs from the actual
-  delay
+- Delay codes and durations, single and paired, sub-code refinements, and why their sum may differ
+  from the actual delay
+- Passenger figures given per destination on multi-leg flights
 - Corrections, and erasure of a time sent as all nines
 - **Matching a message to a flight**: the date, the leg, same-day repeats, long delays past the next
   day's operation, codeshares, and what to do with messages that match nothing
-- Ordering, duplicates, and precedence between MVT and aircraft-generated MVA
+- Ordering actuals by event and estimates by issue time, duplicates, and precedence between MVT and
+  aircraft-generated MVA
 - Cross-checks that catch a plausible time attached to the wrong flight
 
 ## Install
@@ -47,8 +50,8 @@ data anywhere.
 
 These are independent implementation notes, not a specification, and they are **not affiliated
 with or endorsed by IATA**. They contain no element tables, format notation or examples from any
-published standard. Every example message is synthetic and does not correspond to any real
-flight, operator or registration. For authoritative definitions, consult the officially licensed
+published standard. Every example message was constructed for illustration; any resemblance to
+actual registrations, operators or flights is coincidental. For authoritative definitions, consult the officially licensed
 IATA publications; the MVT is defined in the Airport Handling Manual. IATA, AHM and related marks
 are the property of the International Air Transport Association.
 

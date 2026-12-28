@@ -11,7 +11,8 @@ The MVT format is specified. Using it is not the hard part. The hard part is dec
 a message belongs to.
 
 The message names a carrier, a flight number, a day of month and a station, and nothing else. The
-day is the origin departure day in UTC, even when the message reports an arrival after midnight.
+day is the flight's departure day at its first point of departure, in UTC — unchanged when the
+message reports an arrival after midnight, and unchanged on every later leg.
 Times may or may not carry a day. A flight delayed past the next day's departure looks, by time
 alone, like the next day's flight. Codeshares arrive under the operating carrier's number. A
 corrected time can arrive as all nines, meaning "erase". None of this is a defect — it is what live
@@ -35,8 +36,8 @@ covers the flight line, the movement variants, time groups and date resolution, 
 corrections, flight matching, ordering and duplicates, and the cross-checks that catch a silently
 wrong match.
 
-The single most useful thing in it: **the day in the flight line is the origin departure day, and
-it outranks time proximity.** Matching a delayed flight by "nearest scheduled time" hands its
+The single most useful thing in it: **the day in the flight line is the flight date at its first
+point of departure, and it outranks time proximity.** Matching a delayed flight by "nearest scheduled time" hands its
 off-block to the next day's operation.
 
 ### Install
