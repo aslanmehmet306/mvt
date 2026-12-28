@@ -165,12 +165,16 @@ Notes from live traffic:
   station in the flight line. Accept both; do not reject an `EA` because no airport follows it.
 - **`EO` is an airborne estimate, not an off-block estimate.** It appears when the aircraft has
   left the stand but take-off is delayed (`AD0905 EO0940 EA1230 FRA`). Store it against take-off.
-- **Returns change the flight's state, not its identity.** After `RR` or `FR` the aircraft is back
-  at the origin. Keep the return in the flight's history. If a new `AD` follows, it is the active
+- **Returns change the flight's state, not its identity.** After `RR` the aircraft is back at the
+  stand. An `FR` message reports a return from airborne and may arrive while the aircraft is still
+  in the air, with an estimate, or after it has landed, with touchdown and on-block back at the
+  origin. Record the return as in progress until its actual times arrive — do not write an estimate
+  into the actual arrival fields. Keep the earlier departure and airborne times in the flight's
+  history. If a new `AD` follows, it is the active
   departure and replaces the first off-block — it must not be rejected as a duplicate and must not
   create a second flight. A new departure does not always follow: the flight may be cancelled or
-  continue with another aircraft. `FR` may carry its own touchdown and on-block back at the origin
-  (`FR1015/1022`) or an estimate while the return is still under way.
+  continue with another aircraft. An `FR` with times looks like `FR1015/1022` (touchdown and
+  on-block back at the origin).
 
 ## Times
 
@@ -192,6 +196,10 @@ A 4-digit time takes its day from context. Get this right before anything else:
   24th that pushes back at 00:10 reports `AD0010`, which is on the 25th. Resolve the day by choosing
   the candidate (day before, same day, day after) nearest to the scheduled or estimated time of that
   event, using the leg's own schedule. Do not attach the flight-line day blindly.
+- **Inside a pair, anchor on the time that has a day.** In `AD250835/0848` the airborne time
+  belongs to the 25th because the off-block on the 25th is explicit — not to whichever day is
+  nearest the schedule. An airborne time never precedes its off-block, and an on-block never
+  precedes its touchdown; use that before falling back to schedule proximity.
 - **A 6-digit time can cross a month boundary.** Day `01` on a flight whose line says `/31` is the
   first of the next month, not the first of the current one. Resolve month and year from the
   candidate nearest to the schedule.
@@ -217,22 +225,26 @@ DL93                          reason without a duration
   rather than hard-coding meanings.
 - A code without a duration is legitimate, typically on an `NI` or `ED` message before the delay is
   known.
+- **Extra delay reasons can follow in `EDL`.** When more reasons apply than `DL` carries, some
+  senders add an `EDL` (extra delay information) group with further codes and durations. Add its
+  durations to those in `DL`.
 - **`DLA` is not a delay with a duration.** Some carriers add a `DLA` line that refines the reasons
-  already given in `DL` (or in an estimated-delay group) with sub-codes, position by position in
-  the same order. Durations stay in `DL`. Parse `DLA` as an annotation of the `DL` reasons, keep
-  empty positions, and never add `DLA` values to the delay total.
+  reported in `DL` and, when present, `EDL` with sub-codes, position by position in the same order.
+  Durations remain in `DL` or `EDL`. Parse `DLA` as an annotation of those reasons, keep empty
+  positions, and never add `DLA` values to the delay total.
 - The sum of the durations **may not equal** actual off-block minus scheduled departure. Some
   carriers report only part of the delay, round, or send the codes before the final time is known.
   Treat a mismatch as a reporting difference, not a parse failure.
 
 ## Passengers and supplementary information
 
-`PX` reports passengers. It can carry **one figure, or one figure per destination in route order**:
+`PX` normally reports **seats occupied by passengers** — an infant on a lap occupies no seat — and
+it can carry **one figure, or one figure per destination in route order**:
 `PX162` on a single-leg flight, `PX42/103` on a flight with two further destinations. Split on the
 slash and pair each figure with the next destinations on the routing; a parser that keeps only the
 first number silently loses passengers.
 
-Whether infants are included, and how transit passengers are counted, varies by carrier. Do not
+Carrier conventions differ — on infants, and on how transit passengers are counted. Do not
 reconcile `PX` against seat counts. If the LDM for the same flight is available, the LDM is the
 authoritative load figure.
 

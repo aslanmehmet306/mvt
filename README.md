@@ -10,11 +10,11 @@ reports when an aircraft actually moved, packaged as a skill you can hand to an 
 The MVT format is specified. Using it is not the hard part. The hard part is deciding which flight
 a message belongs to.
 
-The message names a carrier, a flight number, a day of month and a station, and nothing else. The
+The message names a carrier, a flight number, a day of month and a station. The
 day is the flight's departure day at its first point of departure, in UTC — unchanged when the
 message reports an arrival after midnight, and unchanged on every later leg.
 Times may or may not carry a day. A flight delayed past the next day's departure looks, by time
-alone, like the next day's flight. Codeshares arrive under the operating carrier's number. A
+alone, like the next day's flight. Codeshares normally arrive under the operating carrier's number. A
 corrected time can arrive as all nines, meaning "erase". None of this is a defect — it is what live
 traffic looks like, and an ingestion pipeline either knows about it or quietly attaches real
 events to the wrong flight.

@@ -150,8 +150,9 @@ PX171
 - Total delay 32 minutes. Compare with off-block minus schedule; a difference is a reporting
   matter, not a parsing one.
 
-**The trap.** A pattern that tries two characters first reads `ZZ` + `X88`, which is not a flight
-number. Try the three-letter form first, then the two-character form, and require the whole line to
+**The trap.** A loose pattern can read `ZZ` + `X88`, which is not a flight number. The order in which
+the designator forms are tried matters less than validating the whole identifier: the flight
+number must be digits, optionally followed by one suffix letter, and the whole flight line must
 match.
 
 ---
@@ -271,7 +272,7 @@ later, from the intermediate stop:
 MVT
 ZZ631/24.QXAAG.ESB
 AD250148/0201 EA0545 DXB
-PX96
+PX103
 ```
 
 **Reading**
@@ -284,7 +285,7 @@ PX96
 | Second | Leg | ESB → DXB, identified by station ESB |
 | Second | Flight date | still day 24, although this leg departs on the 25th |
 | Second | Off-block / airborne | 01:48 / 02:01 UTC on the 25th |
-| Second | Passengers | 96 for DXB |
+| Second | Passengers | 103 for DXB — the same passengers continuing from IST |
 
 **The traps.**
 
